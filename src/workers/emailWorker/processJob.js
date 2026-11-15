@@ -12,7 +12,7 @@ export async function processJob(job) {
   }, LOCK_HEARTBEAT_MS);
 
   try {
-    console.log(`Processando e-mail ${job.id} para ${job.destinatario}`);
+    console.log(`Processando e-mail ${job.id}.`);
     await enviarEmailConsulta(job.destinatario, job.dados);
     const result = await updateClaimedJob(job, {
       status: 'enviado',
@@ -30,12 +30,18 @@ export async function processJob(job) {
     const excedeuTentativas = job.tentativas >= MAX_ATTEMPTS;
     const espera = Math.min(1000 * (2 ** (job.tentativas - 1)), 60 * 60 * 1000);
 
-    await updateClaimedJob(job, {
+    const result = await updateClaimedJob(job, {
       status: excedeuTentativas ? 'falhou' : 'pendente',
       disponivel_em: excedeuTentativas ? new Date() : new Date(Date.now() + espera),
       ...lockReleased,
       ultimo_erro: String(error?.message || error).slice(0, 2000),
     });
+
+    if (result.count === 0) {
+      console.error(`Não foi possível registrar a falha do e-mail ${job.id}: o bloqueio não pertence mais a este worker.`);
+      return;
+    }
+
     console.error(`Falha ao enviar o e-mail ${job.id} (tentativa ${job.tentativas}/${MAX_ATTEMPTS}):`, error);
   } finally {
     clearInterval(heartbeat);

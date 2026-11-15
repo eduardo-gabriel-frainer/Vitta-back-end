@@ -1,15 +1,31 @@
-1 - comonpm i
+1 - npm install
 2 - START xampp
 3 - crie o .env (DATABASE_URL="mysql://root@localhost:3306/vitta")
 4 - npx prisma migrate dev
-5 - npm run dev
+5 - em um terminal, execute `npm run dev`
+6 - em outro terminal, execute `npm run worker`
 
 Fila de e-mails
 
-- Os e-mails de confirmação são persistidos na tabela `email_jobs` do MySQL.
-- O worker inicia junto com a API; falhas são tentadas novamente até 5 vezes.
-- Configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER` e `EMAIL_PASS` no `.env`.
+- A API registra o e-mail na tabela `email_jobs` do MySQL, na mesma transação que cria a consulta. Se a gravação falhar, a consulta também não é confirmada.
+- O processo worker é separado da API e consome a fila continuamente. Assim, reiniciar a API não interrompe o envio e mais de um worker pode compartilhar a fila.
+- Falhas temporárias são tentadas novamente até 5 vezes, com espera exponencial. Jobs em processamento que perderem o bloqueio são recuperados; após esgotar as tentativas, ficam com status `falhou`.
+- Configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER` e `EMAIL_PASS` no `.env`. Use a porta `465` para TLS implícito ou `587` para STARTTLS. `EMAIL_FROM` é opcional e, quando omitido, usa `EMAIL_USER`.
+- O worker verifica a conexão SMTP ao iniciar. Se a configuração ou conexão falhar, corrija o `.env` e inicie o worker novamente; as mensagens continuam persistidas na fila.
 - A migração da fila é aplicada com `npx prisma migrate dev`.
+
+Fluxo:
+
+```mermaid
+flowchart LR
+    C[Cliente] -->|cria consulta| API[API]
+    API -->|transação: consulta + job| DB[(MySQL: email_jobs)]
+    DB -->|job pendente| W[Worker independente]
+    W -->|envia confirmação| SMTP[Servidor SMTP]
+    SMTP -->|sucesso| W
+    W -->|marca enviado| DB
+    W -->|falha: agenda nova tentativa| DB
+```
 
 (caso o npm run dev retorne "app crashed", rode o comando npx prisma generate --config prisma.config.ts)
 

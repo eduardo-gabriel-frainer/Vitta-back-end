@@ -1,14 +1,37 @@
 import nodemailer from 'nodemailer';
 
-const transporter = nodemailer.createTransport({
-  host: process.env.EMAIL_HOST,
-  port: process.env.EMAIL_PORT,
-  secure: false,
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-});
+let transporter;
+
+function obterTransporter() {
+  const { EMAIL_HOST, EMAIL_USER, EMAIL_PASS } = process.env;
+  const port = Number(process.env.EMAIL_PORT || 587);
+
+  if (!EMAIL_HOST || !EMAIL_USER || !EMAIL_PASS) {
+    throw new Error('Configure EMAIL_HOST, EMAIL_USER e EMAIL_PASS para enviar e-mails.');
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('EMAIL_PORT deve ser um número entre 1 e 65535.');
+  }
+
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: EMAIL_HOST,
+      port,
+      secure: port === 465 || process.env.EMAIL_SECURE === 'true',
+      requireTLS: port !== 465,
+      auth: {
+        user: EMAIL_USER,
+        pass: EMAIL_PASS,
+      },
+    });
+  }
+
+  return transporter;
+}
+
+export async function verificarConexaoEmail() {
+  await obterTransporter().verify();
+}
 
 function escaparHtml(valor) {
   return String(valor).replace(/[&<>"']/g, (caractere) => ({
@@ -24,7 +47,7 @@ export async function enviarEmailConsulta(destinatario, dadosConsulta) {
   const { medico, especialidade, data, horario } = dadosConsulta;
 
   const mailOptions = {
-    from: '"Sistema Vitta" <no-reply@gmail.com>',
+    from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
     to: destinatario,
     subject: 'Confirmação de Consulta - Vitta',
     html: `
@@ -42,11 +65,6 @@ export async function enviarEmailConsulta(destinatario, dadosConsulta) {
     `,
   };
 
-  try {
-    await transporter.sendMail(mailOptions);
-    console.log('✅ E-mail de confirmação enviado com sucesso!');
-  } catch (error) {
-    console.error('❌ Erro ao enviar o e-mail:', error);
-    throw error;
-  }
+  const resultado = await obterTransporter().sendMail(mailOptions);
+  console.log(`E-mail de confirmação enviado: ${resultado.messageId}`);
 }

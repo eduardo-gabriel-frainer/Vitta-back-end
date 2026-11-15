@@ -137,8 +137,6 @@ router.post('/', async (req, res) => {
         },
       });
 
-          console.log("PASSOU 55")
-
       if (criada.paciente.email) {
         await enfileirarEmail(criada.paciente.email, {
           medico: criada.profissional?.nome || 'Profissional',
