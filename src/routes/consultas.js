@@ -62,12 +62,15 @@ router.use(autenticar);
 
 router.get('/', async (req, res) => {
   const where = {};
-  if (req.query.paciente_id != null) {
+  const ehAdmin = req.usuario.tipo.toLowerCase() === 'admin';
+  if (ehAdmin && req.query.paciente_id != null) {
     const paciente_id = Number(req.query.paciente_id);
     if (!idPositivoValido(paciente_id)) {
       return res.status(400).json({ erro: 'ID de paciente inválido' });
     }
     where.paciente_id = paciente_id;
+  } else if (!ehAdmin) {
+    where.paciente_id = req.usuario.id;
   }
 
   const consultas = await prisma.consultas.findMany({
@@ -83,7 +86,14 @@ router.get('/:id', async (req, res) => {
     return res.status(400).json({ erro: 'ID inválido' });
   }
 
-  const consulta = await prisma.consultas.findFirst({ where: { id } });
+  const consulta = await prisma.consultas.findFirst({
+    where: {
+      id,
+      ...(req.usuario.tipo.toLowerCase() === 'admin'
+        ? {}
+        : { paciente_id: req.usuario.id }),
+    },
+  });
   if (!consulta) return res.status(404).json({ erro: 'Consulta não encontrada' });
 
   res.json(respostaConsulta(consulta));
@@ -91,9 +101,17 @@ router.get('/:id', async (req, res) => {
 
 router.post('/', async (req, res) => {
   try {
-    const { paciente_id, profissional_id, especialidade_id, inicio_em, fim_em } = req.body || {};
+    const {
+      paciente_id,
+      profissional_id,
+      especialidade_id,
+      inicio_em,
+      fim_em,
+    } = req.body || {};
+    const ehAdmin = req.usuario.tipo.toLowerCase() === 'admin';
+    const pacienteId = ehAdmin ? paciente_id : req.usuario.id;
 
-    const ids = [paciente_id, profissional_id, especialidade_id];
+    const ids = [pacienteId, profissional_id, especialidade_id];
     if (ids.some((id) => !idPositivoValido(id))) {
       return res.status(400).json({ erro: 'Informe os IDs de paciente, profissional e especialidade' });
     }
@@ -120,7 +138,7 @@ router.post('/', async (req, res) => {
     const consulta = await prisma.$transaction(async (tx) => {
       const criada = await tx.consultas.create({
         data: {
-          paciente_id,
+          paciente_id: pacienteId,
           profissional_id,
           especialidade_id,
           inicio_em: intervalo.inicioEm,
@@ -164,19 +182,63 @@ router.put('/:id', async (req, res) => {
   }
 
   const { inicio_em, fim_em, status } = req.body || {};
-
-  const intervalo = intervaloValido(inicio_em, fim_em);
-  if (!intervalo) {
-    return res.status(400).json({ erro: 'Informe datas válidas e um fim posterior ao início' });
-  }
-  if (status != null && !['agendada', 'cancelada'].includes(status)) {
-    return res.status(400).json({ erro: 'Status deve ser agendada ou cancelada' });
-  }
-
-  const consulta = await prisma.consultas.findFirst({ where: { id } });
+  const ehAdmin = req.usuario.tipo.toLowerCase() === 'admin';
+  const consulta = await prisma.consultas.findFirst({
+    where: {
+      id,
+      ...(ehAdmin ? {} : { paciente_id: req.usuario.id }),
+    },
+  });
   if (!consulta) return res.status(404).json({ erro: 'Consulta não encontrada' });
 
-  if ((status ?? consulta.status) !== 'cancelada') {
+  const consultaConcluida =
+    consulta.status.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() ===
+    'concluida';
+  if (!ehAdmin && consultaConcluida) {
+    return res.status(403).json({
+      erro: 'Consultas concluídas não podem mais ser alteradas pelo paciente',
+    });
+  }
+
+  if (
+    status != null &&
+    (typeof status !== 'string' ||
+      !['agendada', 'cancelada', 'concluida'].includes(status.toLowerCase()))
+  ) {
+    return res.status(400).json({
+      erro: 'Status deve ser agendada, cancelada ou concluida',
+    });
+  }
+
+  const statusNormalizado = status?.toLowerCase();
+  if (!ehAdmin && statusNormalizado === 'concluida') {
+    return res.status(403).json({
+      erro: 'Somente administradores podem concluir consultas',
+    });
+  }
+
+  const inicioAtual = consulta.inicio_em.toISOString().slice(0, 19);
+  const fimAtual = consulta.fim_em.toISOString().slice(0, 19);
+  const inicioSolicitado = inicio_em ?? inicioAtual;
+  const fimSolicitado = fim_em ?? fimAtual;
+  const intervalo = intervaloValido(inicioSolicitado, fimSolicitado);
+  if (!intervalo) {
+    return res.status(400).json({
+      erro: 'Informe datas válidas e um fim posterior ao início',
+    });
+  }
+
+  const horarioAlterado =
+    intervalo.inicioEm.getTime() !== consulta.inicio_em.getTime() ||
+    intervalo.fimEm.getTime() !== consulta.fim_em.getTime();
+  const reativandoConsulta =
+    statusNormalizado === 'agendada' &&
+    consulta.status.toLowerCase() === 'cancelada';
+
+  if (
+    (horarioAlterado || reativandoConsulta) &&
+    statusNormalizado !== 'cancelada'
+  ) {
     const erroDisponibilidade = await verificarConsultaDisponivel({
       profissional_id: consulta.profissional_id,
       inicio_em: intervalo.inicioEm,
@@ -196,12 +258,14 @@ router.put('/:id', async (req, res) => {
     fim_em: intervalo.fimEm,
   };
 
-  if (status === 'cancelada') {
+  if (statusNormalizado === 'cancelada') {
     data.status = 'cancelada';
     data.cancelado_em = dataAtualUtc();
-  } else if (status === 'agendada') {
+  } else if (statusNormalizado === 'agendada') {
     data.status = 'agendada';
     data.cancelado_em = null;
+  } else if (statusNormalizado === 'concluida') {
+    data.status = 'concluida';
   }
 
   await prisma.consultas.updateMany({ where: { id }, data });
@@ -216,7 +280,14 @@ router.delete('/:id', async (req, res) => {
     return res.status(400).json({ erro: 'ID inválido' });
   }
 
-  const consulta = await prisma.consultas.findFirst({ where: { id } });
+  const consulta = await prisma.consultas.findFirst({
+    where: {
+      id,
+      ...(req.usuario.tipo.toLowerCase() === 'admin'
+        ? {}
+        : { paciente_id: req.usuario.id }),
+    },
+  });
   if (!consulta) return res.status(404).json({ erro: 'Consulta não encontrada' });
 
   await prisma.consultas.deleteMany({ where: { id } });

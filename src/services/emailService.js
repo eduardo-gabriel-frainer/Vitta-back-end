@@ -68,3 +68,40 @@ export async function enviarEmailConsulta(destinatario, dadosConsulta) {
   const resultado = await obterTransporter().sendMail(mailOptions);
   console.log(`E-mail de confirmação enviado: ${resultado.messageId}`);
 }
+
+export async function enviarEmailRecuperacaoSenha(destinatario, dados) {
+  const { nome, link } = dados;
+  const linkSeguro = new URL(link);
+  if (!['http:', 'https:'].includes(linkSeguro.protocol)) {
+    throw new Error('O link de redefinição de senha é inválido.');
+  }
+
+  const mailOptions = {
+    from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
+    to: destinatario,
+    subject: 'Redefinição de senha - Vitta Saúde',
+    text: `Olá, ${nome}.\n\nRecebemos uma solicitação para redefinir sua senha. Acesse este link para escolher uma nova senha (válido por 30 minutos):\n${linkSeguro.href}\n\nSe você não solicitou a redefinição, ignore este e-mail.`,
+    html: `
+      <div style="font-family: Arial, sans-serif; color: #193F39; padding: 24px; border: 1px solid #DFE9E5; border-radius: 16px;">
+        <h2>Redefinição de senha</h2>
+        <p>Olá, ${escaparHtml(nome)}.</p>
+        <p>Recebemos uma solicitação para redefinir sua senha. Use o botão abaixo para escolher uma nova senha. O link é válido por 30 minutos.</p>
+        <p style="margin: 24px 0;">
+          <a href="${escaparHtml(linkSeguro.href)}" style="background: #28796D; color: #fff; padding: 12px 20px; border-radius: 10px; text-decoration: none;">Redefinir senha</a>
+        </p>
+        <p>Se você não solicitou a redefinição, ignore este e-mail.</p>
+      </div>
+    `,
+  };
+
+  const resultado = await obterTransporter().sendMail(mailOptions);
+  console.log(`E-mail de redefinição enviado: ${resultado.messageId}`);
+}
+
+export async function enviarEmailFila(destinatario, dados) {
+  if (dados?.tipo === 'recuperacao_senha') {
+    return enviarEmailRecuperacaoSenha(destinatario, dados);
+  }
+
+  return enviarEmailConsulta(destinatario, dados);
+}

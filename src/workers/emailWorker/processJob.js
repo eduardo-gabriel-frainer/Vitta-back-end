@@ -1,4 +1,4 @@
-import { enviarEmailConsulta } from '../../services/emailService.js';
+import { enviarEmailFila } from '../../services/emailService.js';
 import { LOCK_HEARTBEAT_MS, MAX_ATTEMPTS, lockReleased } from './constants.js';
 import { updateClaimedJob } from './updateClaimedJob.js';
 
@@ -13,7 +13,7 @@ export async function processJob(job) {
 
   try {
     console.log(`Processando e-mail ${job.id}.`);
-    await enviarEmailConsulta(job.destinatario, job.dados);
+    await enviarEmailFila(job.destinatario, job.dados);
     const result = await updateClaimedJob(job, {
       status: 'enviado',
       enviado_em: new Date(),

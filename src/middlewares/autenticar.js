@@ -24,6 +24,24 @@ export default async function autenticar(req, res, next) {
     return res.status(401).json({ erro: 'Token ausente ou inválido 3' });
   }
 
-  req.usuario = { id, email: payload.email, tipo: payload.tipo };
+  const trocaSenhaObrigatoria = payload.troca_senha_obrigatoria === true;
+  req.usuario = {
+    id,
+    email: payload.email,
+    tipo: payload.tipo,
+    senha_troca_obrigatoria: trocaSenhaObrigatoria,
+  };
+
+  const caminhoSolicitado = new URL(req.originalUrl, 'http://localhost').pathname;
+  if (
+    trocaSenhaObrigatoria &&
+    caminhoSolicitado !== '/auth/trocar-senha'
+  ) {
+    return res.status(403).json({
+      erro: 'Troque sua senha temporária antes de continuar',
+      codigo: 'TROCA_SENHA_OBRIGATORIA',
+    });
+  }
+
   return next();
 }

@@ -44,8 +44,22 @@ model usuarios {
   tipo                    String      @db.VarChar(20)
   data_nascimento         DateTime    @db.Date
   criado_em               DateTime    @db.Date
+  senha_troca_obrigatoria Boolean     @default(false)
   agendas_criadas         agendas[]   @relation("AgendaCriador")
   consultas_como_paciente consultas[] @relation("ConsultaPaciente")
+  tokens_redefinicao_senha tokens_redefinicao_senha[]
+}
+
+model tokens_redefinicao_senha {
+  id         Int       @id @default(autoincrement())
+  usuario_id Int
+  token_hash String    @unique(map: "tokens_redefinicao_senha_token_hash_key") @db.Char(64)
+  expira_em  DateTime  @db.DateTime(3)
+  usado_em   DateTime? @db.DateTime(3)
+  criado_em  DateTime  @default(now()) @db.DateTime(3)
+  usuario    usuarios  @relation(fields: [usuario_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([usuario_id, expira_em], map: "tokens_redefinicao_senha_usuario_expira_idx")
 }
 
 model agendas {
