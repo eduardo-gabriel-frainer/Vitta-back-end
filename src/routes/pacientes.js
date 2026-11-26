@@ -27,12 +27,6 @@ router.use(autenticar, autorizarAdmin);
 
 router.get('/', async (req, res) => {
   const pacientes = await prisma.usuarios.findMany({
-    where: {
-      OR: [
-        { tipo: { in: ['cliente', 'paciente'] } },
-        { consultas_como_paciente: { some: {} } },
-      ],
-    },
     select: {
       id: true,
       nome: true,
